@@ -45,15 +45,13 @@ connectors:
       definitions in skills/approval/types.md, emails approval
       prompts, parses your reply, and fires the configured
       action.
-    slots:
-      AGENTMAIL_API_KEY:
-        description: >-
-          Sign up at agentmail.to and copy the API key.
-      APPROVER_EMAIL:
-        description: >-
-          Your email — where the agent sends each approval
-          prompt and reads your reply from. The agent only
-          accepts approvals from this address.
+    slot_descriptions:
+      AGENTMAIL_API_KEY: >-
+        Sign up at agentmail.to and copy the API key.
+      APPROVER_EMAIL: >-
+        Your email — where the agent sends each approval
+        prompt and reads your reply from. The agent only
+        accepts approvals from this address.
     ui:
       headline: "Wire your approval queue."
       blurb: >-
