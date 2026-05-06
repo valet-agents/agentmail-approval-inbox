@@ -81,15 +81,20 @@ signature blocks before classifying or parsing.
 ─── Sending the approval-prompt email (NEW thread) ──────────────
 
 When a new inbound matches a configured type and the agent needs
-to email APPROVER_EMAIL, this is a **new thread** distinct from
-the requester's thread — use `messages send`, not `messages
-reply`:
+to email the Approver email value (from the Configuration
+section at the top of SOUL.md), this is a **new thread**
+distinct from the requester's thread — use `messages send`, not
+`messages reply`:
 
   PAGER=cat agentmail --format json messages send \
     --inbox $INBOX_ID \
-    --to "$APPROVER_EMAIL" \
+    --to "$APPROVER" \
     --subject "[approve] $SUMMARY" \
     --text "$PROMPT_BODY"
+
+`$APPROVER` here is the value the agent reads from the
+Configuration section in SOUL.md on each fire — not an
+environment variable.
 
 The response includes the new `thread_id`. Cache it in
 `MEMORY.md` `pending_requests[<msg_id>].prompt_thread_id` so the
@@ -176,8 +181,9 @@ The agent webhook URL is shown in the dashboard after deploy.
 
 - The webhook (auto-classification + auto-prompt + auto-action)
   flow is the only path that can fire a side-effect without a
-  Slack confirm — and only when the approver replies from
-  APPROVER_EMAIL on a thread we created. Slack force-actions
+  Slack confirm — and only when the approver replies from the
+  Approver email value (from the Configuration section at the
+  top of SOUL.md) on a thread we created. Slack force-actions
   always require an in-thread `👍` / "yes" / "apply".
 - Always pass `--format json` or `--format jsonl` for parseable
   output.

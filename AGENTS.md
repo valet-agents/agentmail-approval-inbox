@@ -6,7 +6,7 @@ Ported from the upstream [AgentMail Approval Inbox](https://github.com/agentmail
 
 ### Connectors
 
-- **agentmail**: The AgentMail CLI, preconfigured with the API key from the connector slot. The connector name `agentmail` IS the CLI command on PATH — invoke it as `agentmail`, never as `npx agentmail-cli` or any npm package name. The agent uses it to list/create the dedicated inbox, list threads, read messages, send the approval-prompt email (NEW thread to APPROVER_EMAIL), reply to the original requester (templated-reply action), and forward the original email (forward action). See `skills/agentmail/SKILL.md` for invocation patterns.
+- **agentmail**: The AgentMail CLI, preconfigured with the API key from the connector slot. The connector name `agentmail` IS the CLI command on PATH — invoke it as `agentmail`, never as `npx agentmail-cli` or any npm package name. The agent uses it to list/create the dedicated inbox, list threads, read messages, send the approval-prompt email (NEW thread to the **Approver email** value from the Configuration section in `SOUL.md`), reply to the original requester (templated-reply action), and forward the original email (forward action). See `skills/agentmail/SKILL.md` for invocation patterns.
 
 The decision parser and side-effect runner live under `skills/approval/` — pure-stdlib Python, vendored from the upstream AgentMail template:
 
@@ -20,19 +20,18 @@ The plain-English request-type definitions live in:
 ### Channels
 
 - **slack** (slack): The agent's per-agent Slack bot — your console for the queue. Listens for @mentions and replies in-thread. Three modes: status questions ("what's pending right now?"), lookups ("show me the refund from Alice"), and force-actions ("force-approve the Alice refund"). All force-actions require an explicit two-step confirm. Slack writes use the auto-injected outbound Slack connector.
-- **webhook** (webhook): The generic webhook channel. AgentMail pushes each `message.received` event to the agent's webhook URL, and the agent's per-event flow runs on receipt — see `channels/webhook.md`. The webhook handler bifurcates by sender: `APPROVER_EMAIL` on a thread we created → approval-reply mode; anyone else → inbound-request mode.
+- **webhook** (webhook): The generic webhook channel. AgentMail pushes each `message.received` event to the agent's webhook URL, and the agent's per-event flow runs on receipt — see `channels/webhook.md`. The webhook handler bifurcates by sender: the **Approver email** value (from the Configuration section in `SOUL.md`) on a thread we created → approval-reply mode; anyone else → inbound-request mode.
 
 ### Secrets
 
 - **AGENTMAIL_API_KEY** — required. Sign up at agentmail.to, copy the API key from the dashboard, paste it into the connector slot during deploy.
-- **APPROVER_EMAIL** — required. Your email — the only address whose replies the agent treats as approvals. The agent sends each approval-prompt email here, watches for your reply, and refuses to fire side-effects from any other sender.
 
-The Slack bot is provisioned via OAuth in the dashboard, so no other secrets are required. Request types are defined in `skills/approval/types.md` (a file in the repo), not in a deploy slot.
+The Slack bot is provisioned via OAuth in the dashboard, so no other secrets are required. Approver email is set in the Configuration section at the top of `SOUL.md` (committed in the repo), not in a deploy slot. Request types are defined in `skills/approval/types.md` (also a file in the repo), not in a deploy slot.
 
 ### External Setup
 
 1. Sign up for AgentMail at agentmail.to and mint an API key (Settings → API Keys). Paste it into the `AGENTMAIL_API_KEY` slot during deploy. The agent creates its own dedicated approval inbox the first time the webhook fires.
-2. Set `APPROVER_EMAIL` to the address you want approval prompts to be sent to. This is also the only address whose replies the agent treats as decisions.
+2. Set the **Approver email** value in the Configuration section at the top of `SOUL.md` to the address you want approval prompts to be sent to. This is also the only address whose replies the agent treats as decisions. The agent reads this section on every fire — edit and commit, no redeploy needed.
 3. Edit `skills/approval/types.md` to define your request types. The file ships with two starter examples (refund request and travel approval) — replace or extend them. Each type is a `## Heading` with four labeled blocks: **Match:**, **Extract:**, **On approve:**, and (optional) **On decline:**. See *Customizing* below.
 4. Install the agent's Slack bot from the dashboard. Invite it to one channel where you want a window into the queue.
 5. After deploy, copy the agent's webhook URL from the dashboard, then run this once from your terminal (with your AgentMail API key in the environment):
@@ -67,6 +66,6 @@ If no type in the file matches an inbound email, the agent discards it silently 
 ### Other knobs
 
 - **Tighten or loosen the OOO regex**: the *Quick Filter* in `channels/webhook.md` ignores out-of-office bounces. Add patterns for languages or templates your inbox sees regularly.
-- **Change the source-of-truth address**: `APPROVER_EMAIL` is the single address whose replies count. To allow multiple approvers, extend the webhook handler in `channels/webhook.md` to read from a list and update `MEMORY.md` to record which approver decided each request.
+- **Change the source-of-truth address**: the **Approver email** value in the Configuration section at the top of `SOUL.md` is the single address whose replies count. To allow multiple approvers, extend the webhook handler in `channels/webhook.md` to read from a list (also defined in the Configuration section) and update `MEMORY.md` to record which approver decided each request.
 - **Pin a specific inbox**: if your AgentMail account already has multiple inboxes and you don't want auto-creation, pre-populate `MEMORY.md` `inbox_id`. The first-fire bootstrap in `skills/agentmail/SKILL.md` will skip discovery.
 - **Drop Slack entirely**: this template defaults to Slack-as-console. If you want a purely email-driven agent, remove the `slack` channel from `valet.yaml`, drop `channels/slack.md`, and trim the *Interactive Workflow* section from `SOUL.md`. The webhook flow runs unchanged.

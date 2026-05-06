@@ -10,7 +10,7 @@ Define request types in plain English in `skills/approval/types.md`. The agent m
 - An [AgentMail](https://agentmail.to) account (mint an API key in the dashboard)
 - A Slack workspace where you can install the agent's bot and invite it to one channel
 - The ability to subscribe an AgentMail webhook to a public URL (the agent's webhook URL is provisioned automatically — you'll paste it into one CLI command after deploy)
-- Edit [`skills/approval/types.md`](skills/approval/types.md) to define your request types before deploying. The file ships with two starter examples (refund and travel approval) — replace or extend them.
+- Edit the Configuration section at the top of [`SOUL.md`](SOUL.md) to set your approver email; define request types in [`skills/approval/types.md`](skills/approval/types.md) before deploying. The types file ships with two starter examples (refund and travel approval) — replace or extend them.
 
 <table>
   <tr>

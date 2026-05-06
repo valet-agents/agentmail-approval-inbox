@@ -40,11 +40,13 @@ OOO regex (case-insensitive, match anywhere in the body):
 
 After the Quick Filter passes, check `message.from`:
 
-- **`message.from` matches `APPROVER_EMAIL` AND `message.thread_id`
-  matches one of `MEMORY.md` `pending_requests[*].prompt_thread_id`**
-  → **Approval-reply mode** (SOUL Phase 4).
-- **`message.from` matches `APPROVER_EMAIL` but the thread is
-  NOT one we started** → conversational noise. Stop.
+- **`message.from` matches the Approver email value (from the
+  Configuration section at the top of SOUL.md) AND
+  `message.thread_id` matches one of `MEMORY.md`
+  `pending_requests[*].prompt_thread_id`** → **Approval-reply
+  mode** (SOUL Phase 4).
+- **`message.from` matches the Approver email value but the
+  thread is NOT one we started** → conversational noise. Stop.
 - **Anyone else** → **Inbound-request mode** (SOUL Phase 3).
 
 ## Steps — Inbound-request mode
@@ -62,8 +64,9 @@ After the Quick Filter passes, check `message.from`:
 4. Extract the matched type's **Extract:** fields from the
    email body. Empty string for absent values; never invent.
 5. Compose a one-line summary (≤100 chars).
-6. Email `APPROVER_EMAIL` the approval prompt as a NEW thread
-   (use `agentmail messages send`, not `messages reply`).
+6. Email the Approver email value (from the Configuration
+   section at the top of SOUL.md) the approval prompt as a NEW
+   thread (use `agentmail messages send`, not `messages reply`).
    Subject: `[approve] <summary>`. Body: type + summary + the
    extracted fields list + the decision prompt.
 7. Write the request to `MEMORY.md` `pending_requests` keyed by

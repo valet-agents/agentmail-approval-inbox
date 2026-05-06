@@ -43,21 +43,17 @@ connectors:
       The AgentMail CLI, preconfigured with your API key. The
       agent reads inbound emails, matches them against the type
       definitions in skills/approval/types.md, emails approval
-      prompts, parses your reply, and fires the configured
-      action.
+      prompts to the approver address you set in SOUL.md, parses
+      your reply, and fires the configured action.
     slot_descriptions:
       AGENTMAIL_API_KEY: >-
         Sign up at agentmail.to and copy the API key.
-      APPROVER_EMAIL: >-
-        Your email — where the agent sends each approval
-        prompt and reads your reply from. The agent only
-        accepts approvals from this address.
     ui:
-      headline: "Wire your approval queue."
+      headline: "Connect AgentMail with an API key."
       blurb: >-
-        AgentMail key and your email. Request types live in
-        skills/approval/types.md — edit that file in the repo
-        before deploying.
+        Paste your AgentMail API key. Set your approver email in
+        SOUL.md and define request types in
+        skills/approval/types.md before deploying.
       done_note: "AgentMail connected"
 
 channels:
