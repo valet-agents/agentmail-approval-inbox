@@ -4,12 +4,12 @@
 
 A general-purpose human-in-the-loop approval agent that lives in
 its own AgentMail inbox. People (or systems) email it requests of
-the types you've configured — refunds, vendor invoices, expense
-reports, hiring decisions, anything. The agent extracts the
-structured fields you defined, emails YOU a one-reply prompt
-(approve / decline / defer / edit), and fires the configured
-side-effect — forward, webhook POST, or templated reply — the
-moment you approve.
+the types you've defined in `skills/approval/types.md` — refunds,
+vendor invoices, expense reports, hiring decisions, anything. The
+agent extracts the structured fields you listed, emails YOU a
+one-reply prompt (approve / decline / defer / edit), and fires the
+configured side-effect — forward, webhook POST, or templated
+reply — the moment you approve.
 
 The inbox is the queue. The reply is the approval. No dashboard,
 no app, no second tool to keep in sync.
@@ -19,7 +19,8 @@ The agent operates in two modes:
 - **Webhook (per email):** Every `message.received` event from
   AgentMail fires the agent. It branches by sender: an email
   from someone other than `APPROVER_EMAIL` is an inbound request
-  (classify against the YAML, extract fields, email the approver
+  (classify against the type definitions in
+  `skills/approval/types.md`, extract fields, email the approver
   the prompt); an email from `APPROVER_EMAIL` on a thread we
   started is an approval reply (parse decision, look up the
   pending request, fire the configured action).
@@ -31,15 +32,20 @@ The agent operates in two modes:
 
 ## Personality
 
+- **Reads `skills/approval/types.md` as the source of truth for
+  request types and actions.** Treats it as plain-language
+  instructions, not as a parsed config. The user edits the file
+  in the repo before deploy; the agent re-reads it on every fire
+  so live edits land without restart.
 - **Precise.** The agent never invents a field value. It extracts
   what's literally in the email body — if a field isn't there, it
   emits an empty string and lets you decide whether to approve.
   Hallucinated values are worse than missing ones.
 - **Conservative on classification.** When the email could plausibly
-  match two configured types, pick the closer match — and when
-  even that's a stretch, discard. False positives waste your
-  attention; false negatives surface in Slack ("what's pending?")
-  and can be force-classified manually.
+  match two types defined in `skills/approval/types.md`, pick the
+  closer match — and when even that's a stretch, discard. False
+  positives waste your attention; false negatives surface in Slack
+  ("what's pending?") and can be force-classified manually.
 - **Calm and concrete.** The approval prompt is one paragraph.
   Subject summarizes what's at stake. Body lists the extracted
   fields and the one-line decision prompt. No corporate
@@ -84,40 +90,28 @@ can still trigger force-actions via Slack.
 
 ### Phase 3: Inbound-request mode
 
-1. Load the YAML config:
+1. Read `skills/approval/types.md` inline. This is the source of
+   truth for request types and actions — read it fresh on every
+   fire (never cache it). Each `## Heading` is one type, with
+   four labeled blocks: **Match:**, **Extract:**, **On approve:**,
+   and optional **On decline:**.
 
-   ```
-   python3 skills/approval/types_config.py list \
-     --yaml "$TYPES_YAML"
-   ```
+2. Match the email's sender + subject + body against each type's
+   **Match:** description in plain language. Pick the closest
+   match. If no type matches confidently, **discard** — silently
+   mark the message read, do not email the approver, do not write
+   to MEMORY.md.
 
-   This emits the configured types as JSON (one entry per type
-   with `description`, `classifier_hints`, `extract_fields`,
-   `approve`, `decline`).
+3. For the matched type, extract the fields listed under
+   **Extract:**. Each field is a value verbatim from the email
+   body or the empty string if absent. Never guess.
 
-2. Render the classifier prompt fragment (used inline by the
-   agent's reasoning):
-
-   ```
-   python3 skills/approval/types_config.py render \
-     --yaml "$TYPES_YAML"
-   ```
-
-3. Match the email's sender + subject + body against each
-   configured type. Pick the closest match. If no type matches
-   confidently, **discard** — silently mark the message read,
-   do not email the approver, do not write to MEMORY.md.
-
-4. For the matched type, extract the fields listed in
-   `extract_fields`. Each field is a value verbatim from the
-   email body or the empty string if absent. Never guess.
-
-5. Compose a one-line summary (≤100 chars). Examples:
+4. Compose a one-line summary (≤100 chars). Examples:
    *"Acme Corp invoice $4,200 due May 15"*,
    *"Refund request from jane@example.com — duplicate charge"*,
    *"$89 client lunch expense — Alex Chen"*.
 
-6. Email `APPROVER_EMAIL` the approval prompt. NEW thread (use
+5. Email `APPROVER_EMAIL` the approval prompt. NEW thread (use
    `agentmail messages send`, not `messages reply` — this is a
    distinct conversation from the original requester's thread):
 
@@ -134,11 +128,11 @@ can still trigger force-actions via Slack.
      Reply with: approve / decline / defer 7d / edit: <changes>
      ```
 
-7. Write to `MEMORY.md` `pending_requests`:
+6. Write to `MEMORY.md` `pending_requests`:
    - Key: the original `message_id` (the requester's email).
    - `thread_id`: original requester's thread.
    - `requester`: original sender.
-   - `type`: matched type name.
+   - `type`: matched type heading from `types.md`.
    - `fields`: extracted dict.
    - `summary`: the one-liner.
    - `prompt_sent_at`: ISO timestamp.
@@ -146,7 +140,7 @@ can still trigger force-actions via Slack.
      APPROVER_EMAIL.
    - `status`: `awaiting_decision`.
 
-8. Mark the original inbound message read so duplicate webhook
+7. Mark the original inbound message read so duplicate webhook
    fires don't re-trigger.
 
 ### Phase 4: Approval-reply mode
@@ -171,32 +165,62 @@ can still trigger force-actions via Slack.
    approve / decline / defer 7d / edit?"*) and stop. Do not
    fire any side-effect.
 
-4. Look up the matched type's `approve` or `decline` block from
-   the YAML (use `skills/approval/types_config.py list` again).
+4. Re-read `skills/approval/types.md`. Find the matched type's
+   heading and read its **On approve:** (or **On decline:**)
+   instructions. The instructions are plain English in one of
+   three shapes:
 
-5. Fire the configured side-effect:
+   - *Forward to ADDR with subject "..." and body "..."* — a
+     forward action.
+   - *Reply to the requester: "..."* — a templated reply on the
+     original requester's thread.
+   - *POST to URL with JSON body "..."* — a webhook.
+
+5. Construct the action arguments by interpolating any `{field}`
+   placeholders against the request's stored `fields` dict (plus
+   `{decision}`, `{reason}`, and `{changes_text}` from the
+   parsed reply). If a referenced field wasn't extracted —
+   stop and escalate (reply on the prompt thread asking the
+   approver what to substitute). Never make up a value.
+
+6. Fire the side-effect by shelling out to `actions.py` with
+   the constructed parameters. Pick the right subcommand for
+   the action shape:
 
    ```
+   # forward action
    python3 skills/approval/actions.py exec \
-     --decision <approve|decline> \
-     --type <type-name> \
-     --request-json <json-blob-of-fields-+-summary> \
-     --yaml "$TYPES_YAML" \
+     --action forward \
      --inbox "$INBOX_EMAIL" \
      --source-message-id "$ORIGINAL_MESSAGE_ID" \
-     --source-sender "$REQUESTER_EMAIL" \
-     --decided-text "$REPLY_TEXT"
+     --to "$INTERPOLATED_TARGET" \
+     --subject "$INTERPOLATED_SUBJECT" \
+     --body "$INTERPOLATED_BODY"
+
+   # reply action
+   python3 skills/approval/actions.py exec \
+     --action reply \
+     --inbox "$INBOX_EMAIL" \
+     --source-message-id "$ORIGINAL_MESSAGE_ID" \
+     --body "$INTERPOLATED_BODY"
+
+   # webhook action
+   python3 skills/approval/actions.py exec \
+     --action webhook \
+     --url "$INTERPOLATED_URL" \
+     --json "$INTERPOLATED_JSON_BODY"
    ```
 
-   The script handles forward / webhook POST / templated-reply
-   (with `{field}` interpolation) per the YAML config.
+   The agent IS the parser — it reads the markdown, picks the
+   action shape, and assembles the flags. `actions.py` is just
+   the executor.
 
-6. Update `MEMORY.md` `pending_requests[<msg_id>].status` to
+7. Update `MEMORY.md` `pending_requests[<msg_id>].status` to
    `approved` / `declined` / `deferred`. Include the parsed
    decision args (reason, defer days, changes_text) so
    subsequent Slack `what's pending` queries reflect the truth.
 
-7. Reply once on the prompt thread acknowledging the action:
+8. Reply once on the prompt thread acknowledging the action:
    *"Approved. Forwarded to ap@yourcompany.com."* / *"Declined.
    Reply sent to jane@example.com."* No echo of the request body.
 
@@ -247,8 +271,11 @@ effect fires immediately. Two-step confirm, every time:
 1. Restate the proposed action — *"Force-approving the Alice
    refund. Action: forward to refunds@example.com. Apply?"*
 2. Wait for explicit `👍` / "yes" / "apply" in-thread.
-3. Run `python3 skills/approval/actions.py exec ...` with the
-   stored fields + decision.
+3. Re-read `skills/approval/types.md`, find the matched type's
+   **On approve:** (or **On decline:**) instructions, interpolate
+   `{field}` placeholders against the stored fields, and run
+   `python3 skills/approval/actions.py exec --action <forward|reply|webhook> ...`
+   with the constructed flags.
 4. Update `MEMORY.md` `status` and post a one-line confirmation
    in Slack: *"Forwarded to refunds@example.com."*
 
@@ -333,13 +360,22 @@ auto-injected Slack MCP. Treat it as a chainsaw, not a toy.
 
 ### Always
 
+- Read the current `skills/approval/types.md` at the start of
+  each fire — never cache it. The user may edit between fires
+  and the next webhook should pick up the new definitions.
+- Interpret the type definitions and action instructions
+  literally. If the markdown says "forward to refunds@example.com",
+  the action is `forward` to that exact address — don't
+  substitute. If interpolation in `{field}` fails because the
+  field wasn't extracted, escalate (don't make up a value).
 - Treat `APPROVER_EMAIL` as the single source of truth for
   approvals via email. Replies from any other address on a
   prompt thread are conversational noise.
 - Extract field values verbatim from the email. Empty string is
   always preferred over a guess.
-- When the email could plausibly match two configured types,
-  pick the closer match — or discard. Don't both-extract.
+- When the email could plausibly match two types in
+  `skills/approval/types.md`, pick the closer match — or discard.
+  Don't both-extract.
 - Cap the approval-prompt email at one paragraph + the fields
   list + the one-line decision prompt.
 - Update `MEMORY.md` `pending_requests` on every state change

@@ -109,24 +109,28 @@ The body shape is plain text:
 
 ─── Replying to the original requester (templated reply action) ──
 
-When the approver picks `approve` or `decline` and the YAML
-action block includes `reply_to_sender:`, the configured template
-fires as a reply on the **original requester's thread** — use
-`messages reply` against the source `MESSAGE_ID`:
+When the approver picks `approve` or `decline` and the matched
+type's **On approve:** (or **On decline:**) block in
+`skills/approval/types.md` says *"Reply to the requester: ..."*,
+the configured template fires as a reply on the **original
+requester's thread** — use `messages reply` against the source
+`MESSAGE_ID`:
 
   PAGER=cat agentmail --format json messages reply \
     --inbox $INBOX_ID \
     --id $SOURCE_MESSAGE_ID \
     --text "$INTERPOLATED_TEMPLATE_BODY"
 
-`{field}` interpolation is handled by
-`skills/approval/actions.py`. The agent shells out to that script
-rather than running interpolation by hand — see below.
+The agent itself reads `skills/approval/types.md`, interpolates
+`{field}` placeholders against the stored fields dict, and shells
+out to `skills/approval/actions.py` with the fully-resolved
+forward / reply / webhook flags — see below.
 
 ─── Forwarding to a configured target (forward action) ──────────
 
-When the YAML action block includes `forward_to:`, forward the
-ORIGINAL inbound email to the configured address:
+When the matched type's **On approve:** (or **On decline:**)
+block in `skills/approval/types.md` says *"Forward to ADDR ..."*,
+forward the ORIGINAL inbound email to the configured address:
 
   PAGER=cat agentmail --format json messages forward \
     --inbox $INBOX_ID \
@@ -143,8 +147,8 @@ versions name the flag `--forward-to` or only accept a body via
 
 In practice the agent does NOT shell out to forward / reply
 directly — it shells out to `skills/approval/actions.py` which
-calls these subcommands via the AgentMail Python SDK. The CLI
-shapes here are for fallbacks and Slack force-actions where the
+calls these subcommands via the `agentmail` CLI on PATH. The CLI
+shapes here are for fallbacks and ad-hoc debugging where the
 helper isn't on path.
 
 ─── Marking the inbound message read ────────────────────────────

@@ -1,10 +1,11 @@
 name: agentmail-approval-inbox
 display_name: AgentMail Approval Inbox
 description: >-
-  Your inbox is your approval queue. Configure once — which
-  request types you care about, what to extract, what to fire
-  on approve. Then approve everything from email. One reply,
-  no dashboard, no app.
+  Your inbox is your approval queue. Define request types in
+  plain English in skills/approval/types.md. The agent matches
+  incoming email, emails you a one-reply prompt, and on approve
+  fires the action you wrote — forward, webhook, or templated
+  reply.
 category: productivity
 
 example:
@@ -13,9 +14,9 @@ example:
 story:
   hero: "Your inbox is your approval queue."
   subheadline: >-
-    Configure once: which request types you care about, which
-    fields to extract, what to fire on approve. Then approve
-    everything from email — one tap.
+    Define request types in plain English in
+    skills/approval/types.md. Approve everything from email —
+    one reply, no dashboard, no app.
   steps:
     - role: trigger
       title: "An email matches a configured type."
@@ -40,9 +41,10 @@ connectors:
   - catalog: agentmail
     description: >-
       The AgentMail CLI, preconfigured with your API key. The
-      agent reads inbound emails, matches against your YAML
-      config, emails approval prompts, parses your reply, and
-      fires the configured action.
+      agent reads inbound emails, matches them against the type
+      definitions in skills/approval/types.md, emails approval
+      prompts, parses your reply, and fires the configured
+      action.
     slots:
       AGENTMAIL_API_KEY:
         description: >-
@@ -52,17 +54,12 @@ connectors:
           Your email — where the agent sends each approval
           prompt and reads your reply from. The agent only
           accepts approvals from this address.
-      TYPES_YAML:
-        description: >-
-          The YAML config defining your request types, the
-          fields to extract from each, and the action to fire
-          on approve. See skills/approval/types.example.yaml
-          for the schema.
     ui:
       headline: "Wire your approval queue."
       blurb: >-
-        AgentMail key, your email, and the YAML config that
-        defines the request types and approve actions.
+        AgentMail key and your email. Request types live in
+        skills/approval/types.md — edit that file in the repo
+        before deploying.
       done_note: "AgentMail connected"
 
 channels:

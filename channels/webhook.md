@@ -52,14 +52,15 @@ After the Quick Filter passes, check `message.from`:
 1. Resolve the inbox: read `MEMORY.md` `inbox_id`. If unset,
    run the agentmail discovery flow (see
    `skills/agentmail/SKILL.md`) and cache.
-2. Load the YAML config via
-   `python3 skills/approval/types_config.py list --yaml "$TYPES_YAML"`.
-3. Match sender + subject + body against each configured type's
-   description, sender hints, and keyword hints. Pick the
-   closest match. If no type matches confidently, mark the
-   message read and stop — do NOT email the approver.
-4. Extract the matched type's `extract_fields` from the email
-   body. Empty string for absent values; never invent.
+2. Read `skills/approval/types.md` for the type definitions —
+   each `## Heading` is one type with **Match:**, **Extract:**,
+   **On approve:**, and (optional) **On decline:** blocks.
+3. Match sender + subject + body against each type's **Match:**
+   description in plain language. Pick the closest match. If no
+   type matches confidently, mark the message read and stop —
+   do NOT email the approver.
+4. Extract the matched type's **Extract:** fields from the
+   email body. Empty string for absent values; never invent.
 5. Compose a one-line summary (≤100 chars).
 6. Email `APPROVER_EMAIL` the approval prompt as a NEW thread
    (use `agentmail messages send`, not `messages reply`).
@@ -84,11 +85,15 @@ After the Quick Filter passes, check `message.from`:
 5. If `decision: changes`, reply asking which fields to revise
    (the upstream parser captures `changes_text`); stop without
    firing a side-effect.
-6. If `decision: approve` or `decline`, fire the configured
-   side-effect via
-   `python3 skills/approval/actions.py exec --decision <approve|decline> ...`.
-   The script handles forward / webhook POST / templated reply
-   per the YAML.
+6. If `decision: approve` or `decline`, re-read
+   `skills/approval/types.md`, find the matched type's
+   **On approve:** (or **On decline:**) instructions,
+   interpolate `{field}` placeholders against the stored fields
+   dict, and fire the configured side-effect via
+   `python3 skills/approval/actions.py exec --action <forward|reply|webhook> ...`
+   with the constructed flags. The agent IS the parser; the
+   script is just the executor for forward / webhook POST /
+   templated reply.
 7. Update `MEMORY.md` `pending_requests[<msg_id>].status`.
 8. Reply once on the prompt thread acknowledging what fired.
 

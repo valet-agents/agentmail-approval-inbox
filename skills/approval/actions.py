@@ -1,36 +1,46 @@
 #!/usr/bin/env python3
-# Vendored from agentmail-to/agentmail-approval-inbox (MIT).
-# Original: python/actions.py
-# https://github.com/agentmail-to/agentmail-approval-inbox/blob/main/python/actions.py
+# Originally vendored from agentmail-to/agentmail-approval-inbox (MIT).
+# The upstream `fire()` helper below is preserved for reference. The
+# Valet port no longer reads a YAML config — instead, the agent reads
+# `skills/approval/types.md` directly, interpolates `{field}`
+# placeholders against the stored fields dict, and shells out to this
+# script with fully-resolved action params.
 #
-# This file is the upstream side-effect runner, verbatim, plus an
-# argparse CLI at the bottom that re-implements the same three actions
-# (forward / webhook POST / templated-reply with `{field}` interpolation)
-# against the `agentmail` CLI on PATH instead of the upstream
-# `agentmail_client` SDK object.
+# CLI shape:
 #
-# The CLI shape is:
-#
+#   # forward action
 #   python3 skills/approval/actions.py exec \
-#     --decision approve \
-#     --type refund_request \
-#     --request-json '{"summary": "...", "fields": {"amount_usd": "49"}}' \
-#     --yaml skills/approval/types.example.yaml \
+#     --action forward \
 #     --inbox approve@<sub>.agentmail.to \
 #     --source-message-id msg_XXX \
-#     --source-sender alice@customer.example \
-#     --decided-text "approve"
+#     --to refunds@example.com \
+#     --subject "Refund approved: alice@customer.example" \
+#     --body "Refund of $49 approved for alice@customer.example. ..."
+#
+#   # reply action (templated reply on the original requester's thread)
+#   python3 skills/approval/actions.py exec \
+#     --action reply \
+#     --inbox approve@<sub>.agentmail.to \
+#     --source-message-id msg_XXX \
+#     --body "Sorry — we can't process this refund. ..."
+#
+#   # webhook action
+#   python3 skills/approval/actions.py exec \
+#     --action webhook \
+#     --url https://internal.example.com/refund \
+#     --json '{"customer_email": "alice@...", "amount": "$49"}'
 #
 # Output: JSON list of human-readable confirmation strings on stdout.
 """
 Side-effect actions that fire after the user decides on a request.
 
-Supported per type config:
-  forward_to:      email address — forwards the original email to this address
-  webhook:         URL — POSTs the request JSON
-  reply_to_sender: string template — reply to the original sender's thread
-                   (supports {field_name} interpolation from the extracted fields)
+Three action shapes are supported:
+  forward — forward the original email to a target address with a
+            templated subject and body
+  reply   — send a templated reply on the original requester's thread
+  webhook — POST a JSON payload to a configured URL
 """
+from __future__ import annotations
 
 import json
 import re
@@ -62,15 +72,32 @@ def _post_webhook(url: str, payload: dict) -> bool:
         return False
 
 
+def _post_webhook_raw(url: str, body: str) -> bool:
+    """POST a raw string body (already interpolated by the agent)."""
+    try:
+        req = urllib.request.Request(
+            url,
+            data=body.encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10):
+            pass
+        return True
+    except Exception as e:
+        print(f"  ! webhook failed: {e}")
+        return False
+
+
 def fire(*, agentmail_client, inbox, request_row: dict, type_config,
          decision: str, decision_args: dict | None = None) -> list[str]:
     """Run the configured side-effect actions for the decision.
-    Returns a list of human-readable confirmations to include in the user ack."""
+    Preserved for reference / programmatic embedding. The Valet agent
+    does not call this — see the CLI below."""
     actions_block = type_config.approve if decision == "approve" else type_config.decline
     fields = json.loads(request_row.get("fields_json", "{}") or "{}")
     confirmations: list[str] = []
 
-    # 1. forward_to
     forward_to = actions_block.get("forward_to")
     if forward_to:
         try:
@@ -91,7 +118,6 @@ def fire(*, agentmail_client, inbox, request_row: dict, type_config,
             print(f"  ! forward failed: {e}")
             confirmations.append(f"forward to {forward_to} FAILED ({e})")
 
-    # 2. webhook
     webhook = actions_block.get("webhook")
     if webhook:
         ok = _post_webhook(webhook, {
@@ -105,7 +131,6 @@ def fire(*, agentmail_client, inbox, request_row: dict, type_config,
         })
         confirmations.append(f"webhook {'fired' if ok else 'FAILED'}")
 
-    # 3. reply_to_sender
     reply_template = actions_block.get("reply_to_sender")
     if reply_template:
         sender = request_row.get("source_sender", "")
@@ -113,7 +138,6 @@ def fire(*, agentmail_client, inbox, request_row: dict, type_config,
             confirmations.append("reply_to_sender skipped (no source sender on record)")
         else:
             try:
-                # Interpolate fields into the template
                 merged = {**fields,
                           "decision": decision,
                           "reason": (decision_args or {}).get("reason", ""),
@@ -135,28 +159,31 @@ def fire(*, agentmail_client, inbox, request_row: dict, type_config,
 
 
 # ---------------------------------------------------------------------------
-# CLI shim — added by the Valet port.
+# CLI shim — the agent shells out here.
 #
-# The upstream `fire()` above takes an `agentmail_client` Python SDK object
-# that does not exist in the Valet runtime. The CLI re-implements the same
-# three side-effects against the `agentmail` CLI on PATH, plus the same
-# pure-stdlib webhook POST.
+# The agent reads `skills/approval/types.md`, picks the action shape, and
+# interpolates `{field}` placeholders before invoking this script. We just
+# execute the fully-resolved action against the `agentmail` CLI on PATH
+# (forward / reply) or via stdlib (webhook).
 # ---------------------------------------------------------------------------
 
 def _agentmail_forward(*, inbox: str, source_message_id: str,
-                       to: str, note: str) -> tuple[bool, str]:
+                       to: str, subject: str, body: str) -> tuple[bool, str]:
     import os
     import subprocess
     try:
         env = {**os.environ, "PAGER": "cat"}
+        argv = [
+            "agentmail", "--format", "json", "messages", "forward",
+            "--inbox", inbox,
+            "--id", source_message_id,
+            "--to", to,
+            "--text", body,
+        ]
+        if subject:
+            argv += ["--subject", subject]
         subprocess.run(
-            [
-                "agentmail", "--format", "json", "messages", "forward",
-                "--inbox", inbox,
-                "--id", source_message_id,
-                "--to", to,
-                "--text", note,
-            ],
+            argv,
             check=True, capture_output=True, text=True, env=env,
         )
         return True, ""
@@ -188,96 +215,50 @@ def _agentmail_reply(*, inbox: str, source_message_id: str,
         return False, (e.stderr or e.stdout or str(e)).strip()
 
 
-def _exec_cli(args) -> list[str]:
-    """CLI version of fire() that talks to the agentmail CLI on PATH."""
-    from pathlib import Path
-
-    # Lazy-import the loader so `--help` works without pyyaml.
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "types_config",
-        Path(__file__).resolve().parent / "types_config.py",
+def _exec_forward(args) -> list[str]:
+    if not args.to:
+        return ["forward FAILED (missing --to)"]
+    if not args.inbox:
+        return ["forward FAILED (missing --inbox)"]
+    if not args.source_message_id:
+        return ["forward FAILED (missing --source-message-id)"]
+    ok, err = _agentmail_forward(
+        inbox=args.inbox,
+        source_message_id=args.source_message_id,
+        to=args.to,
+        subject=args.subject or "",
+        body=args.body or "",
     )
-    types_config = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(types_config)  # type: ignore[union-attr]
+    if ok:
+        return [f"forwarded to {args.to}"]
+    return [f"forward to {args.to} FAILED ({err})"]
 
-    types = types_config.load(Path(args.yaml))
-    type_config = types_config.find(types, args.type)
-    if type_config is None:
-        return [f"unknown type {args.type!r} (not in {args.yaml})"]
 
-    request = json.loads(args.request_json)
-    fields = request.get("fields", {}) or {}
-    summary = request.get("summary", "")
-
-    actions_block = (
-        type_config.approve if args.decision == "approve" else type_config.decline
+def _exec_reply(args) -> list[str]:
+    if not args.inbox:
+        return ["reply FAILED (missing --inbox)"]
+    if not args.source_message_id:
+        return ["reply FAILED (missing --source-message-id)"]
+    if not args.body:
+        return ["reply FAILED (missing --body)"]
+    ok, err = _agentmail_reply(
+        inbox=args.inbox,
+        source_message_id=args.source_message_id,
+        text=args.body,
     )
-    confirmations: list[str] = []
+    if ok:
+        return ["replied to original requester"]
+    return [f"reply to original requester FAILED ({err})"]
 
-    # 1. forward_to
-    forward_to = actions_block.get("forward_to")
-    if forward_to:
-        note = (
-            f"[Approval inbox - {args.decision.upper()}]\n\n"
-            f"Type: {args.type}\n"
-            f"Summary: {summary}\n"
-            f"Decided by: {args.decision}\n\n"
-            f"Fields: {json.dumps(fields, indent=2)}\n\n"
-            f"Original email forwarded below."
-        )
-        ok, err = _agentmail_forward(
-            inbox=args.inbox,
-            source_message_id=args.source_message_id,
-            to=forward_to,
-            note=note,
-        )
-        if ok:
-            confirmations.append(f"forwarded to {forward_to}")
-        else:
-            confirmations.append(f"forward to {forward_to} FAILED ({err})")
 
-    # 2. webhook
-    webhook = actions_block.get("webhook")
-    if webhook:
-        ok = _post_webhook(webhook, {
-            "type": args.type,
-            "decision": args.decision,
-            "summary": summary,
-            "fields": fields,
-            "source_sender": args.source_sender,
-            "decided_text": args.decided_text or "",
-        })
-        confirmations.append(f"webhook {'fired' if ok else 'FAILED'}")
-
-    # 3. reply_to_sender
-    reply_template = actions_block.get("reply_to_sender")
-    if reply_template:
-        if not args.source_sender:
-            confirmations.append("reply_to_sender skipped (no source sender on record)")
-        else:
-            merged = {**fields,
-                      "decision": args.decision,
-                      "reason": args.reason or "",
-                      "changes_text": args.changes_text or ""}
-            body = _interpolate(reply_template, merged)
-            ok, err = _agentmail_reply(
-                inbox=args.inbox,
-                source_message_id=args.source_message_id,
-                text=body,
-            )
-            if ok:
-                confirmations.append(f"replied to {args.source_sender}")
-            else:
-                confirmations.append(
-                    f"reply to {args.source_sender} FAILED ({err})"
-                )
-
-    if not confirmations:
-        confirmations.append("(no side-effect actions configured for this decision)")
-
-    return confirmations
+def _exec_webhook(args) -> list[str]:
+    if not args.url:
+        return ["webhook FAILED (missing --url)"]
+    if args.json:
+        ok = _post_webhook_raw(args.url, args.json)
+    else:
+        ok = _post_webhook_raw(args.url, "{}")
+    return [f"webhook {'fired' if ok else 'FAILED'}"]
 
 
 def _main() -> None:
@@ -285,65 +266,72 @@ def _main() -> None:
 
     parser = argparse.ArgumentParser(
         description=(
-            "Fire the configured side-effect actions for an approval-inbox "
-            "decision. Talks to the `agentmail` CLI on PATH."
+            "Fire a fully-resolved approval-inbox side-effect action. "
+            "The agent reads skills/approval/types.md, interpolates "
+            "{field} placeholders, then invokes this script with the "
+            "resolved flags."
         ),
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_exec = sub.add_parser("exec", help="Fire the configured action.")
+    p_exec = sub.add_parser("exec", help="Fire a side-effect action.")
     p_exec.add_argument(
-        "--decision", required=True, choices=["approve", "decline"],
-        help="Which action block to fire (approve or decline).",
+        "--action", required=True, choices=["forward", "reply", "webhook"],
+        help="Which action shape to fire.",
     )
     p_exec.add_argument(
-        "--type", required=True,
-        help="Configured type name (must match a type in --yaml).",
-    )
-    p_exec.add_argument(
-        "--request-json", required=True,
+        "--inbox", default="",
         help=(
-            'JSON blob for the request, shaped like '
-            '\'{"summary": "...", "fields": {"k": "v"}}\'. '
-            "Fields are used for `{field}` template interpolation."
+            "The agent's inbox email or inbox_id (passed to `agentmail`). "
+            "Required for forward and reply."
         ),
     )
     p_exec.add_argument(
-        "--yaml", required=True,
-        help="Path to approval_types.yaml.",
-    )
-    p_exec.add_argument(
-        "--inbox", required=True,
-        help="The agent's inbox email or inbox_id (passed to `agentmail`).",
-    )
-    p_exec.add_argument(
-        "--source-message-id", required=True,
-        help="The original requester's message id (used by forward and reply).",
-    )
-    p_exec.add_argument(
-        "--source-sender", default="",
-        help="The original requester's email address.",
-    )
-    p_exec.add_argument(
-        "--decided-text", default="",
-        help="The verbatim text of the approver's decision (for the webhook).",
-    )
-    p_exec.add_argument(
-        "--reason", default="",
-        help="Optional decline reason (used in `{reason}` template interpolation).",
-    )
-    p_exec.add_argument(
-        "--changes-text", default="",
+        "--source-message-id", default="",
         help=(
-            "Optional changes text from a 'changes' decision (used in "
-            "`{changes_text}` template interpolation)."
+            "The original requester's message id. Required for forward and "
+            "reply."
+        ),
+    )
+    p_exec.add_argument(
+        "--to", default="",
+        help="Forward target email address. Required for forward.",
+    )
+    p_exec.add_argument(
+        "--subject", default="",
+        help="Subject line for the forward note (forward action only).",
+    )
+    p_exec.add_argument(
+        "--body", default="",
+        help=(
+            "Forward note body (forward action) or reply body (reply "
+            "action). The agent has already interpolated {field} "
+            "placeholders before passing this in."
+        ),
+    )
+    p_exec.add_argument(
+        "--url", default="",
+        help="Webhook target URL. Required for webhook.",
+    )
+    p_exec.add_argument(
+        "--json", default="",
+        help=(
+            "JSON body to POST (webhook action). The agent has already "
+            "interpolated any {field} placeholders before passing this in."
         ),
     )
 
     args = parser.parse_args()
 
     if args.cmd == "exec":
-        confirmations = _exec_cli(args)
+        if args.action == "forward":
+            confirmations = _exec_forward(args)
+        elif args.action == "reply":
+            confirmations = _exec_reply(args)
+        elif args.action == "webhook":
+            confirmations = _exec_webhook(args)
+        else:
+            confirmations = [f"unknown action {args.action!r}"]
         print(json.dumps(confirmations, indent=2))
         return
 
