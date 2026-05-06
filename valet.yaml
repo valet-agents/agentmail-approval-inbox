@@ -1,0 +1,88 @@
+name: agentmail-approval-inbox
+display_name: AgentMail Approval Inbox
+description: >-
+  Your inbox is your approval queue. Configure once — which
+  request types you care about, what to extract, what to fire
+  on approve. Then approve everything from email. One reply,
+  no dashboard, no app.
+category: productivity
+
+example:
+  prompt: "What's pending right now? Anything overdue?"
+
+story:
+  hero: "Your inbox is your approval queue."
+  subheadline: >-
+    Configure once: which request types you care about, which
+    fields to extract, what to fire on approve. Then approve
+    everything from email — one tap.
+  steps:
+    - role: trigger
+      title: "An email matches a configured type."
+      body: >-
+        Refunds, travel, vendor onboarding — the agent extracts
+        the structured fields you defined.
+      catalog: webhook
+    - role: action
+      title: "It emails you the one-reply prompt."
+      body: >-
+        Subject says what's pending. Body says what's at stake.
+        Reply approve / decline / defer — or edit and send.
+      catalog: agentmail
+    - role: outcome
+      title: "Approve fires the action."
+      body: >-
+        Forward, webhook, templated reply — whatever you wired.
+        The original requester sees the resolution in-thread.
+      catalog: agentmail
+
+connectors:
+  - catalog: agentmail
+    description: >-
+      The AgentMail CLI, preconfigured with your API key. The
+      agent reads inbound emails, matches against your YAML
+      config, emails approval prompts, parses your reply, and
+      fires the configured action.
+    slots:
+      AGENTMAIL_API_KEY:
+        description: >-
+          Sign up at agentmail.to and copy the API key.
+      APPROVER_EMAIL:
+        description: >-
+          Your email — where the agent sends each approval
+          prompt and reads your reply from. The agent only
+          accepts approvals from this address.
+      TYPES_YAML:
+        description: >-
+          The YAML config defining your request types, the
+          fields to extract from each, and the action to fire
+          on approve. See skills/approval/types.example.yaml
+          for the schema.
+    ui:
+      headline: "Wire your approval queue."
+      blurb: >-
+        AgentMail key, your email, and the YAML config that
+        defines the request types and approve actions.
+      done_note: "AgentMail connected"
+
+channels:
+  - catalog: slack
+    description: >-
+      The agent gets its own Slack bot. @mention to ask what's
+      pending, lookup a specific request, or force-approve /
+      force-decline from Slack with a two-step confirm.
+    ui:
+      headline: "Give the Approval Inbox a Slack bot."
+      blurb: >-
+        Visibility into what's pending, plus a Slack-side path
+        to approve or decline without checking email.
+      done_note: "Bot ready — invite it to a channel"
+
+  - catalog: webhook
+    description: >-
+      Generic webhook channel that fires the agent on every
+      AgentMail message.received event so requests are
+      classified and your replies parsed in real time.
+      After deploy, run
+      `agentmail webhooks create --url <agent-webhook-url> --event message.received`
+      from your terminal.
